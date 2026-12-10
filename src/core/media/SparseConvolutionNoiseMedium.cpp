@@ -139,27 +139,30 @@ namespace Tungsten {
                 sign0 = signc;
             }
             else if (signc != sign0) {
-                // Estimate the exact intersect location
-                double intp_factor = pf / (pf - f_c);
-                double t_test, t_test_prev;
-                int sign_test;
-                t_test_prev = lerp(t - step_size, t, intp_factor);
-                do {
-                    t_test = lerp(t - step_size, t, intp_factor); // intp_factor changes in each loop
-                    double f_test = noise.evaluateValue(Vec3f(p + t_test * rd), t_test, ray.dir(), state.info, uniformSampler, GPId);
-                    sign_test = f_test < 0 ? -1 : 1;
-                    if (sign_test == sign0) {
+                // Refine the crossing inside the bracket [t - step_size, t], whose end values pf and f_c have
+                // opposite signs, with a few Illinois (modified regula falsi) steps. The estimate stays inside
+                // the bracket; on the first step the bracket starts at ray.nearT(), where pf was evaluated.
+                double a = (step == 1) ? (double)ray.nearT() : t - step_size, fa = pf;
+                double b = t, fb = f_c;
+                int side = 0;
+                for (int i = 0; i < 3; ++i) {
+                    double c = (a * fb - b * fa) / (fb - fa);
+                    double fc = noise.evaluateValue(Vec3f(p + c * rd), c, ray.dir(), state.info, uniformSampler, GPId);
+                    if (fc == 0) {
+                        a = b = c;
                         break;
                     }
-                    intp_factor *= 0.9;
-                    if (intp_factor <= 0.01) {
-                        t_test_prev = t_test = 0;
-                        break;
+                    if ((fc < 0) == (fb < 0)) {
+                        b = c; fb = fc;
+                        if (side == -1) fa *= 0.5;
+                        side = -1;
+                    } else {
+                        a = c; fa = fc;
+                        if (side == +1) fb *= 0.5;
+                        side = +1;
                     }
-                    t_test_prev = t_test;
-                } while(true);
-
-                t = t_test_prev;
+                }
+                t = (a == b) ? a : (a * fb - b * fa) / (fb - fa);
                 state.lastGPId = GPId;
                 state.sparseConv1DSamplingScheme = noise.samplingScheme(Vec3f(p + t * rd));
                 auto ctxt = std::make_shared<GPContextSparseConvNoise>();
